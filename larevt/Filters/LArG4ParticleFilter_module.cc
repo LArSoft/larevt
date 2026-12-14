@@ -1,16 +1,21 @@
-//Author: Dom Brailsford
-//An ART filter that selects events which contain 'interesting' simb::MCParticles.  Interesting is user-defined.
-//The filter parameters are FHICL configurable but can select based on, momentum, particle flavour, TPC trajectory length and whether the particle stops/starts in the TPC.
-//The user can ask for events which contain multiple types of interesting particles, each with their own requirements.
+// Author: Dom Brailsford
+// An ART filter that selects events which contain 'interesting' simb::MCParticles.  Interesting is
+// user-defined. The filter parameters are FHICL configurable but can select based on, momentum,
+// particle flavour, creation and end process, TPC trajectory length and whether the particle
+// stops/starts in the TPC. The user can ask for events which contain multiple types of interesting
+// particles, each with their own requirements.
+//
+// 12/09/2026 : J. Shen <jierans@sas.upenn.edu> - Add option for filtering based on creation and
+//              end process of the particle.
 
-//ART
+// ART
 #include "art/Framework/Core/EDFilter.h"
 #include "art/Framework/Core/ModuleMacros.h"
 #include "art/Framework/Principal/Event.h"
 #include "art/Framework/Services/Registry/ServiceHandle.h"
 #include "canvas/Persistency/Common/Ptr.h"
 
-//LArSoft
+// LArSoft
 #include "larcore/Geometry/Geometry.h"
 #include "larcoreobj/SimpleTypesAndConstants/geo_types.h"
 #include "nusimdata/SimulationBase/MCParticle.h"
@@ -31,6 +36,10 @@ namespace filt {
                                const unsigned int index) const;
     bool PDGCheck(const art::Ptr<simb::MCParticle>& particle, const unsigned int index) const;
     bool IsPrimaryCheck(const art::Ptr<simb::MCParticle>& particle, const unsigned int index) const;
+    bool CreationProcessCheck(const art::Ptr<simb::MCParticle>& particle,
+                              const unsigned int index) const;
+    bool EndProcessCheck(const art::Ptr<simb::MCParticle>& particle,
+                         const unsigned int index) const;
     bool MinMomentumCheck(const art::Ptr<simb::MCParticle>& particle,
                           const unsigned int index) const;
     bool MaxMomentumCheck(const art::Ptr<simb::MCParticle>& particle,
@@ -56,6 +65,8 @@ namespace filt {
     const std::vector<int> fStartInTPC;
     const std::vector<int> fStopInTPC;
     const std::vector<double> fParticleMinTPCLength;
+    const std::vector<std::string> fCreationProcesses;
+    const std::vector<std::string> fEndProcesses;
     const bool fRequireAllInterestingParticles;
 
     std::vector<bool> fFoundInterestingParticles;
@@ -71,6 +82,12 @@ namespace filt {
     , fStartInTPC(pset.get<std::vector<int>>("StartInTPC"))
     , fStopInTPC(pset.get<std::vector<int>>("StopInTPC"))
     , fParticleMinTPCLength(pset.get<std::vector<double>>("ParticleMinTPCLength"))
+    , fCreationProcesses(
+        pset.get<std::vector<std::string>>("CreationProcesses",
+                                           std::vector<std::string>(fInterestingPDGs.size())))
+    , fEndProcesses(
+        pset.get<std::vector<std::string>>("EndProcesses",
+                                           std::vector<std::string>(fInterestingPDGs.size())))
     , fRequireAllInterestingParticles(pset.get<bool>("RequireAllInterestingParticles"))
     , fFoundInterestingParticles(fInterestingPDGs.size(), false)
   {
@@ -79,23 +96,24 @@ namespace filt {
 
   bool LArG4ParticleFilter::filter(art::Event& e)
   {
-    //Reset the found vector
+    // Reset the found vector
     for (unsigned int i = 0; i < fFoundInterestingParticles.size(); i++) {
       fFoundInterestingParticles[i] = false;
     }
 
-    //Get the vector of particles
+    // Get the vector of particles
     art::Handle<std::vector<simb::MCParticle>> particles;
     e.getByLabel(fLArG4ModuleLabel, particles);
-    //Loop through the particles
+    // Loop through the particles
     for (unsigned int part_i = 0; part_i < particles->size(); part_i++) {
-      //Get the particle
+      // Get the particle
       const art::Ptr<simb::MCParticle> particle(particles, part_i);
-      //Loop over the list of particles we want and compare it with the particle we are looking it
+      // Loop over the list of particles we want and compare it with the particle we are looking it
       for (unsigned int interest_i = 0; interest_i < fInterestingPDGs.size(); interest_i++) {
         if (IsInterestingParticle(particle, interest_i)) {
           if (!fRequireAllInterestingParticles)
-            return true; //If we only require at least one of the particles be found then we have already done our job
+            return true; // If we only require at least one of the particles be found then we have
+                         // already done our job
           fFoundInterestingParticles[interest_i] = true;
           bool foundThemAll = true;
           for (unsigned int found_i = 0; found_i < fFoundInterestingParticles.size(); found_i++) {
@@ -108,7 +126,7 @@ namespace filt {
         }
       }
     }
-    //Assume that the event is not worth saving
+    // Assume that the event is not worth saving
     return false;
   }
 
@@ -116,9 +134,11 @@ namespace filt {
                                                   const unsigned int index) const
   {
     VerifyElementRequest(index);
-    //Run the checks
+    // Run the checks
     if (!PDGCheck(particle, index)) return false;
     if (!IsPrimaryCheck(particle, index)) return false;
+    if (!CreationProcessCheck(particle, index)) return false;
+    if (!EndProcessCheck(particle, index)) return false;
     if (!MinMomentumCheck(particle, index)) return false;
     if (!MaxMomentumCheck(particle, index)) return false;
     if (!StartInTPCCheck(particle, index)) return false;
@@ -132,7 +152,7 @@ namespace filt {
                                      const unsigned int index) const
   {
     int pdg = fInterestingPDGs[index];
-    if (pdg == 0) return true; //User does not care what the PDG is
+    if (pdg == 0) return true; // User does not care what the PDG is
     if (particle->PdgCode() != pdg) return false;
     return true;
   }
@@ -145,6 +165,22 @@ namespace filt {
     bool particlePrimaryStatus(particle->Mother() > 0 ? false : true);
     if (particlePrimaryStatus != isPrimaryCondition) return false;
     return true;
+  }
+
+  bool LArG4ParticleFilter::CreationProcessCheck(const art::Ptr<simb::MCParticle>& particle,
+                                                 const unsigned int index) const
+  {
+    const std::string& process = fCreationProcesses[index];
+    if (process.empty()) return true; // User does not care how the particle was created
+    return particle->Process() == process;
+  }
+
+  bool LArG4ParticleFilter::EndProcessCheck(const art::Ptr<simb::MCParticle>& particle,
+                                            const unsigned int index) const
+  {
+    const std::string& process = fEndProcesses[index];
+    if (process.empty()) return true; // User does not care how the particle ended
+    return particle->EndProcess() == process;
   }
 
   bool LArG4ParticleFilter::MinMomentumCheck(const art::Ptr<simb::MCParticle>& particle,
@@ -168,48 +204,50 @@ namespace filt {
   bool LArG4ParticleFilter::StartInTPCCheck(const art::Ptr<simb::MCParticle>& particle,
                                             const unsigned int index) const
   {
-    //Firstly check if we even care if the particle starts in the TPC or not
+    // Firstly check if we even care if the particle starts in the TPC or not
     int demand = fStartInTPC[index];
     if (demand == 0)
-      return true; //We don't care if the particle starts in the TPC or not so pass the check
-    //Get TPC corresponding to starting position of particle
+      return true; // We don't care if the particle starts in the TPC or not so pass the check
+    // Get TPC corresponding to starting position of particle
     geo::TPCID tpcid = fGeom->FindTPCAtPosition(geo::vect::toPoint(particle->Position(0).Vect()));
-    //Now we need to compare if we have a TPC that we started in with whether we wanted to start in a TPC at all
+    // Now we need to compare if we have a TPC that we started in with whether we wanted to start in
+    // a TPC at all
     if (tpcid.isValid) {
-      //The particle DID start in a TPC.  Now, did we WANT this to happen
+      // The particle DID start in a TPC.  Now, did we WANT this to happen
       return demand == 1;
     }
     else {
-      //The particle did NOT start in a TPC.  Did we WANT this to happen?
+      // The particle did NOT start in a TPC.  Did we WANT this to happen?
       return demand == 2;
     }
 
-    //Assume true by default
+    // Assume true by default
     return true;
   }
 
   bool LArG4ParticleFilter::StopInTPCCheck(const art::Ptr<simb::MCParticle>& particle,
                                            const unsigned int index) const
   {
-    //Firstly check if we even care if the particle stops in the TPC or not
+    // Firstly check if we even care if the particle stops in the TPC or not
     int demand = fStopInTPC[index];
     if (demand == 0)
-      return true; //We don't care if the particle stops in the TPC or not so pass the check
-    //Get final position of particle
+      return true; // We don't care if the particle stops in the TPC or not so pass the check
+    // Get final position of particle
     auto const final_position = particle->Position(particle->NumberTrajectoryPoints() - 1).Vect();
 
     geo::TPCID tpcid = fGeom->FindTPCAtPosition(geo::vect::toPoint(final_position));
-    //Now we need to compare if we have a TPC that we stopped in with whether we wanted to stop in a TPC at all
+    // Now we need to compare if we have a TPC that we stopped in with whether we wanted to stop in
+    // a TPC at all
     if (tpcid.isValid) {
-      //The particle DID stop in a TPC.  Now, did we WANT this to happen
+      // The particle DID stop in a TPC.  Now, did we WANT this to happen
       return demand == 1;
     }
     else {
-      //The particle did NOT stop in a TPC.  Did we WANT this to happen?
+      // The particle did NOT stop in a TPC.  Did we WANT this to happen?
       return demand == 2;
     }
 
-    //Assume true by default
+    // Assume true by default
     return true;
   }
 
@@ -218,46 +256,54 @@ namespace filt {
   {
     double min_traj_length = fParticleMinTPCLength[index];
 
-    //Firstly, if we don't care about the TPC trajectory length then pass the check
+    // Firstly, if we don't care about the TPC trajectory length then pass the check
     if (min_traj_length < 0) return true;
 
-    //Now the hard bit
-    //To do this, we need to collect the sequential particle positions which are contained in the TPC into segments.  The reason for doing this is that the particle may enter a TPC, leave it and enter it again and if this isn't taken into account, the length might be grossly overestimated
-    //It is easiest to store the positions in a vector of vectors
+    // Now the hard bit
+    // To do this, we need to collect the sequential particle positions which are contained in the
+    // TPC into segments.  The reason for doing this is that the particle may enter a TPC, leave it
+    // and enter it again and if this isn't taken into account, the length might be grossly
+    // overestimated.
+    // It is easiest to store the positions in a vector of vectors
     bool OK = false;
     std::vector<std::vector<TVector3>> position_segments;
-    //We are also going to need an empty vector to store in the above vector
+    // We are also going to need an empty vector to store in the above vector
     std::vector<TVector3> position_segment;
-    //Loop through the trajectory points
+    // Loop through the trajectory points
     for (unsigned int i = 0; i < particle->NumberTrajectoryPoints(); i++) {
-      //Extract the current position of the particle
+      // Extract the current position of the particle
       geo::TPCID curr_tpcid =
         fGeom->FindTPCAtPosition(geo::vect::toPoint(particle->Position(i).Vect()));
-      //There are a couple of things to check here.  If the particle is currently in the TPC, then we need to store that particular position.  If it is NOT in the TPC, then its either exited the TPC or has not yet entered.  If it has just exited, then the position_segment should have some positions stored in it, it which case we now need to store this segment.  If it has not yet entered the TPC, then we don't need to do anything
-      //If it is currently in the TPC
+      // There are a couple of things to check here.  If the particle is currently in the TPC, then
+      // we need to store that particular position.  If it is NOT in the TPC, then its either exited
+      // the TPC or has not yet entered.  If it has just exited, then the position_segment should
+      // have some positions stored in it, it which case we now need to store this segment.  If it
+      // has not yet entered the TPC, then we don't need to do anything.
+      // If it is currently in the TPC
       if (curr_tpcid.isValid) position_segment.push_back(particle->Position(i).Vect());
-      //It has just exited the TPC
+      // It has just exited the TPC
       else if (position_segment.size() > 0) {
-        //Store the segment
+        // Store the segment
         position_segments.push_back(position_segment);
-        //Now reset the segment
+        // Now reset the segment
         position_segment.clear();
       }
-      //There is nothing to do because the particle has remained outside of the TPC
+      // There is nothing to do because the particle has remained outside of the TPC
     }
-    //We need to check once more if the position_segment vector has been filled
+    // We need to check once more if the position_segment vector has been filled
     if (position_segment.size() > 0) {
       position_segments.push_back(position_segment);
       position_segment.clear();
     }
-    //Now lets check the length of each segment
-    //Firstly, if we didn't store a segment then the particle fails the check
+    // Now lets check the length of each segment
+    // Firstly, if we didn't store a segment then the particle fails the check
     if (position_segments.size() == 0) return false;
-    //Now loop through the segments and check if they are above threshold
+    // Now loop through the segments and check if they are above threshold
     for (unsigned int i = 0; i < position_segments.size(); i++) {
       double segment_length = CalculateLength(position_segments[i]);
       if (segment_length > min_traj_length) {
-        //We found a track segment in the TPC which passes the length threshold so don't flag as bad
+        // We found a track segment in the TPC which passes the length threshold so don't flag as
+        // bad
         OK = true;
         break;
       }
@@ -270,10 +316,12 @@ namespace filt {
   double LArG4ParticleFilter::CalculateLength(const std::vector<TVector3>& position_segment) const
   {
     double length = 0;
-    //Check how many points we have in the segment.  If it is one or less, there is nothing to calculate so return 0
+    // Check how many points we have in the segment.  If it is one or less, there is nothing to
+    // calculate so return 0
     if (position_segment.size() <= 1) return length;
 
-    //Now we need to compare every adjacent pair of positions to work out the length of this segment
+    // Now we need to compare every adjacent pair of positions to work out the length of this
+    // segment
     for (unsigned int i = 1; i < position_segment.size(); i++) {
       length += (position_segment[i] - position_segment[i - 1]).Mag();
     }
@@ -304,6 +352,12 @@ namespace filt {
       throw art::Exception(art::errors::Configuration)
         << "Config error: InterestingPDGs and ParticleMinTPCLength FCL vectors are different "
            "sizes\n";
+    if (fInterestingPDGs.size() != fCreationProcesses.size())
+      throw art::Exception(art::errors::Configuration)
+        << "Config error: InterestingPDGs and CreationProcesses FCL vectors are different sizes\n";
+    if (fInterestingPDGs.size() != fEndProcesses.size())
+      throw art::Exception(art::errors::Configuration)
+        << "Config error: InterestingPDGs and EndProcesses FCL vectors are different sizes\n";
 
     for (unsigned int iIsPrimary = 0; iIsPrimary < fIsPrimary.size(); iIsPrimary++)
       if (!(-1 == fIsPrimary[iIsPrimary] || 0 == fIsPrimary[iIsPrimary] ||
@@ -365,6 +419,14 @@ namespace filt {
         << "Bounds error:  Requested element " << index
         << " from ParticleMinTPCLength vector which is size " << fParticleMinTPCLength.size()
         << "\n";
+    if (index > fCreationProcesses.size())
+      throw art::Exception(art::errors::InvalidNumber)
+        << "Bounds error:  Requested element " << index
+        << " from CreationProcesses vector which is size " << fCreationProcesses.size() << "\n";
+    if (index > fEndProcesses.size())
+      throw art::Exception(art::errors::InvalidNumber)
+        << "Bounds error:  Requested element " << index
+        << " from EndProcesses vector which is size " << fEndProcesses.size() << "\n";
     return;
   }
   DEFINE_ART_MODULE(LArG4ParticleFilter)

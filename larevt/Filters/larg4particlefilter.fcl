@@ -11,8 +11,20 @@ standard_larg4particlefilter:
    StartInTPC:                         [ 0 ]  # 0: don't care if it starts in TPC or not, 1: particle must start in TPC, 2: particle must not start in TPC
    StopInTPC:                          [ 0 ]   # 0: don't care if it stops in TPC or not, 1: particle must stop in TPC, 2: particle must not stop in TPC
    ParticleMinTPCLength:               [ -1. ] # Minimum particle trajectory length inside of the TPC.  Units are cm.  Negative value means ignore check
+   CreationProcesses:                  [ "" ]  # Optional. Process that created the particle (MCParticle::Process()). Empty string means ignore check
+   EndProcesses:                       [ "" ]  # Optional. Process that ended the particle (MCParticle::EndProcess()). Empty string means ignore check
    RequireAllInterestingParticles:     true    #Require that ALL of the particles defined in the fcl be found in the event.  If set to false only one one of them needs to be found for the event to be saved
 }
+
+# Keep events with an alpha undergoing alphaInelastic.
+larevt_alphainelasticfilter:                 @local::standard_larg4particlefilter
+larevt_alphainelasticfilter.InterestingPDGs: [ 1000020040 ]
+larevt_alphainelasticfilter.EndProcesses:    [ "alphaInelastic" ]
+
+# Keep events with a neutron capture.
+larevt_neutroncapturefilter:                 @local::standard_larg4particlefilter
+larevt_neutroncapturefilter.InterestingPDGs: [ 2112 ]
+larevt_neutroncapturefilter.EndProcesses:    [ "nCaptureHP" ]
 
 sbnd_larg4particlefilter:
 {
